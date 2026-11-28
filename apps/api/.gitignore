@@ -1,0 +1,6 @@
+
+# Runtime secrets — never commit these
+.env
+.admin-credentials.txt
+secrets/
+.render-env.txt

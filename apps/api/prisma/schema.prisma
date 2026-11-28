@@ -1,0 +1,503 @@
+// Tazbeta API — PostgreSQL schema.
+//
+// Mirrors the collections the in-memory dev adapter keeps in StoreService
+// (users, businesses, jobs, applications, products, ...). The repository layer
+// in src/store reads and writes through this schema instead.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─── enums ──────────────────────────────────────────────────────────────────
+
+enum AccountType {
+  FREELANCER
+  RESTAURANT
+  SUPPLIER
+  ADMIN
+}
+
+enum AccountStatus {
+  PENDING_OTP
+  INVITED
+  ACTIVE
+  SUSPENDED
+  DEACTIVATED
+}
+
+enum Locale {
+  ar
+  en
+}
+
+enum BusinessKind {
+  RESTAURANT
+  SUPPLIER
+}
+
+enum VerificationStatus {
+  UNVERIFIED
+  PENDING
+  VERIFIED
+}
+
+enum MemberRole {
+  OWNER
+  MANAGER
+  RECRUITER
+  EDITOR
+  VIEWER
+}
+
+enum PlanCode {
+  BASIC
+  PRO
+  PREMIUM
+}
+
+enum SubscriptionStatus {
+  TRIAL
+  ACTIVE
+  GRACE
+  EXPIRED
+  CANCELLED
+  SUSPENDED
+}
+
+enum WorkType {
+  FULL_TIME
+  PART_TIME
+  SHIFT_BASED
+}
+
+enum SalaryType {
+  FIXED
+  NEGOTIABLE
+  BASED_ON_EXPERIENCE
+}
+
+enum SalaryPeriod {
+  MONTHLY
+  DAILY
+  HOURLY
+}
+
+enum JobStatus {
+  DRAFT
+  PUBLISHED
+  CLOSED
+  EXPIRED
+  ARCHIVED
+}
+
+enum ProductStatus {
+  DRAFT
+  PENDING_REVIEW
+  PUBLISHED
+  HIDDEN
+  OUT_OF_STOCK
+  REJECTED
+}
+
+enum ProductAvailability {
+  AVAILABLE
+  OUT_OF_STOCK
+}
+
+enum TransactionType {
+  SALE
+  RENT
+  SALE_AND_RENT
+  NEGOTIABLE
+}
+
+enum ProductCondition {
+  NEW
+  USED
+  REFURBISHED
+}
+
+enum FreelancerAvailability {
+  IMMEDIATE
+  TWO_WEEKS
+  ONE_MONTH
+}
+
+enum EmploymentType {
+  FULL_TIME
+  PART_TIME
+  SHIFT
+}
+
+enum ApplicationStatus {
+  NEW
+  UNDER_REVIEW
+  CONTACTED
+  ACCEPTED
+  REJECTED
+  WITHDRAWN
+}
+
+enum DocumentKind {
+  CV
+  CERTIFICATE
+  TRAINING
+  AVATAR
+  COVER
+  PRODUCT_IMAGE
+}
+
+enum OtpPurpose {
+  REGISTER
+  PHONE_CHANGE
+  PASSWORD_RESET
+}
+
+// ─── identity ───────────────────────────────────────────────────────────────
+
+model User {
+  id                 String        @id
+  accountType        AccountType
+  status             AccountStatus @default(PENDING_OTP)
+  fullName           String
+  // Google-only accounts have no phone yet, so the column stays nullable and
+  // uniqueness ignores NULLs (Postgres allows many NULLs in a unique index).
+  phone              String?       @unique
+  email              String?       @unique
+  googleSub          String?       @unique
+  emailVerified      Boolean       @default(false)
+  passwordHash       String?
+  mustChangePassword Boolean       @default(false)
+  locale             Locale        @default(ar)
+  pep                Int           @default(0)
+  avatarUrl          String?
+  createdAt          DateTime      @default(now())
+  updatedAt          DateTime      @updatedAt
+
+  ownedBusinesses   Business[]         @relation("BusinessOwner")
+  memberships       Membership[]
+  sessions          Session[]
+  refreshTokens     RefreshToken[]
+  otps              Otp[]
+  activationTokens  ActivationToken[]
+  freelancerProfile FreelancerProfile?
+  documents         StoredDocument[]
+  applications      JobApplication[]   @relation("Applicant")
+  notifications     Notification[]
+
+  @@map("users")
+}
+
+model Session {
+  id         String    @id
+  userId     String
+  createdAt  DateTime  @default(now())
+  lastSeenAt DateTime  @default(now())
+  revokedAt  DateTime?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("sessions")
+}
+
+model RefreshToken {
+  hash      String    @id
+  userId    String
+  sessionId String
+  familyId  String
+  expiresAt DateTime
+  usedAt    DateTime?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([familyId])
+  @@map("refresh_tokens")
+}
+
+model Otp {
+  id         String     @id
+  userId     String
+  phone      String
+  purpose    OtpPurpose
+  // Development stores the plain code; production stores a hash.
+  code       String
+  expiresAt  DateTime
+  attempts   Int        @default(0)
+  consumedAt DateTime?
+  createdAt  DateTime   @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([phone])
+  @@map("otps")
+}
+
+model ActivationToken {
+  hash       String    @id
+  userId     String
+  expiresAt  DateTime
+  consumedAt DateTime?
+  createdAt  DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("activation_tokens")
+}
+
+// ─── businesses ─────────────────────────────────────────────────────────────
+
+model Business {
+  id                 String             @id
+  kind               BusinessKind
+  tradeName          String
+  legalName          String
+  logoUrl            String?
+  description        String?
+  cityId             String
+  verificationStatus VerificationStatus @default(UNVERIFIED)
+  ownerUserId        String
+  phone              String
+  whatsapp           String?
+  address            String?
+  businessHours      String?
+  categories         String[]           @default([])
+  profileViews       Int                @default(0)
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+
+  owner         User           @relation("BusinessOwner", fields: [ownerUserId], references: [id])
+  memberships   Membership[]
+  subscriptions Subscription[]
+  jobs          JobPost[]
+  products      Product[]
+
+  @@index([kind])
+  @@index([cityId])
+  @@map("businesses")
+}
+
+model Membership {
+  userId     String
+  businessId String
+  memberRole MemberRole @default(VIEWER)
+
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  business Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+
+  @@id([userId, businessId])
+  @@index([businessId])
+  @@map("memberships")
+}
+
+model Plan {
+  id           String       @id
+  code         PlanCode
+  audience     BusinessKind
+  nameAr       String
+  nameEn       String
+  priceMinor   Int
+  currency     String       @default("EGP")
+  durationDays Int          @default(30)
+  features     Json
+
+  subscriptions Subscription[]
+
+  @@unique([audience, code])
+  @@map("plans")
+}
+
+model Subscription {
+  id         String             @id
+  businessId String
+  planId     String
+  status     SubscriptionStatus @default(TRIAL)
+  startsAt   DateTime           @default(now())
+  expiresAt  DateTime
+
+  business Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  plan     Plan     @relation(fields: [planId], references: [id])
+
+  @@index([businessId])
+  @@map("subscriptions")
+}
+
+// ─── recruitment ────────────────────────────────────────────────────────────
+
+model JobPost {
+  id                  String       @id
+  restaurantId        String
+  title               String
+  categoryId          String?
+  description         String
+  requirements        String
+  responsibilities    String?
+  workType            WorkType     @default(FULL_TIME)
+  shiftDetails        String?
+  workingHours        String?
+  minExperienceYears  Int?
+  minAge              Int?
+  maxAge              Int?
+  salaryType          SalaryType   @default(FIXED)
+  salaryMinMinor      Int?
+  salaryMaxMinor      Int?
+  salaryPeriod        SalaryPeriod @default(MONTHLY)
+  vacancies           Int          @default(1)
+  contactNumber       String?
+  skills              String[]     @default([])
+  workLocation        String
+  governorateId       String
+  cityId              String
+  requiredDocuments   String[]     @default([])
+  status              JobStatus    @default(DRAFT)
+  viewsCount          Int          @default(0)
+  createdAt           DateTime     @default(now())
+  updatedAt           DateTime     @updatedAt
+  publishedAt         DateTime?
+  closedAt            DateTime?
+  archivedAt          DateTime?
+  applicationDeadline DateTime?
+
+  restaurant   Business         @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  applications JobApplication[]
+
+  @@index([restaurantId])
+  @@index([status])
+  @@index([cityId])
+  @@map("job_posts")
+}
+
+model FreelancerProfile {
+  userId              String                 @id
+  headline            String
+  dateOfBirth         String?
+  governorateId       String?
+  addressLine         String?
+  educationLevel      String?
+  bio                 String                 @default("")
+  cityId              String
+  skills              String[]               @default([])
+  experienceYears     Int                    @default(0)
+  expectedSalaryMinor Int?
+  availability        FreelancerAvailability @default(IMMEDIATE)
+  employmentTypes     EmploymentType[]       @default([])
+  updatedAt           DateTime               @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("freelancer_profiles")
+}
+
+model JobApplication {
+  id             String            @id
+  jobId          String
+  // Denormalised so tenant scoping never depends on a join.
+  restaurantId   String
+  freelancerId   String
+  status         ApplicationStatus @default(NEW)
+  coverNote      String            @default("")
+  cvDocumentId   String
+  // Frozen at apply time so later profile edits never rewrite history.
+  snapshot       Json
+  decisionReason String?
+  decidedAt      DateTime?
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
+  history        Json              @default("[]")
+
+  job        JobPost @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  freelancer User    @relation("Applicant", fields: [freelancerId], references: [id], onDelete: Cascade)
+
+  @@unique([jobId, freelancerId])
+  @@index([restaurantId])
+  @@index([freelancerId])
+  @@map("job_applications")
+}
+
+// ─── supplier catalogue ─────────────────────────────────────────────────────
+
+model Product {
+  id               String               @id
+  supplierId       String
+  name             String
+  description      String?
+  categoryId       String
+  priceMinor       Int?
+  contactForPrice  Boolean              @default(false)
+  priceUnit        String
+  minOrderQuantity Int                  @default(1)
+  availability     ProductAvailability?
+  status           ProductStatus        @default(DRAFT)
+  createdAt        DateTime             @default(now())
+  updatedAt        DateTime             @updatedAt
+  imageUrl         String?
+  imageDocumentId  String?
+  viewsCount       Int                  @default(0)
+  transactionType  TransactionType?
+  condition        ProductCondition?
+  brand            String?
+  model            String?
+
+  supplier Business @relation(fields: [supplierId], references: [id], onDelete: Cascade)
+
+  @@index([supplierId])
+  @@index([status])
+  @@index([categoryId])
+  @@map("products")
+}
+
+// ─── media & platform ───────────────────────────────────────────────────────
+
+model StoredDocument {
+  id          String       @id
+  // COVER documents belong to a business: ownerUserId holds the business id.
+  ownerUserId String
+  kind        DocumentKind
+  filename    String
+  mimeType    String
+  sizeBytes   Int
+  content     Bytes
+  uploadedAt  DateTime     @default(now())
+
+  owner User @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+
+  @@index([ownerUserId])
+  @@map("documents")
+}
+
+model AuditEntry {
+  id          String   @id
+  actorId     String?
+  actorType   String
+  action      String
+  subjectType String
+  subjectId   String
+  metadata    Json?
+  occurredAt  DateTime @default(now())
+
+  @@index([occurredAt])
+  @@index([subjectType, subjectId])
+  @@map("audit_log")
+}
+
+model Notification {
+  id        String    @id
+  userId    String
+  titleAr   String
+  routeKey  String
+  readAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("notifications")
+}

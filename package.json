@@ -1,0 +1,21 @@
+{
+  "name": "unified-marketplace",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Unified Employment & Supplier Marketplace — one Flutter app, three role experiences, one NestJS API.",
+  "scripts": {
+    "api:install": "npm --prefix apps/api install",
+    "api:build": "npm --prefix apps/api run build",
+    "api:start": "npm --prefix apps/api start",
+    "api:dev": "npm --prefix apps/api run dev",
+    "mobile:pub": "cd apps/mobile && flutter pub get",
+    "mobile:l10n": "cd apps/mobile && flutter gen-l10n",
+    "mobile:run": "cd apps/mobile && flutter run"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "posthog-js": "1.444.0"
+  }
+}

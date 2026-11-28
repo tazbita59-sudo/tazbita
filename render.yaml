@@ -1,0 +1,29 @@
+# Render blueprint for the Tazbeta API (free plan).
+#
+# Free web services sleep after 15 idle minutes and wake in about a minute; that
+# is harmless here because all data lives in PostgreSQL (Neon), not in the
+# process, so a cold start only costs the first request some seconds.
+services:
+  - type: web
+    name: tazbita-api
+    runtime: node
+    plan: free
+    region: frankfurt
+    rootDir: apps/api
+    buildCommand: npm ci && npx prisma generate && npm run build
+    startCommand: node dist/main.js
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PERSISTENCE
+        value: prisma
+      # Set these in the Render dashboard (never in git).
+      - key: DATABASE_URL
+        sync: false
+      - key: JWT_PRIVATE_KEY
+        sync: false
+      - key: JWT_PUBLIC_KEY
+        sync: false
+      - key: CORS_ORIGINS
+        value: https://tazbita-e819e.web.app
